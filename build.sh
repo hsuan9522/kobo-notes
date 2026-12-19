@@ -36,8 +36,32 @@ if [ ! -f "$BACKUP_SOURCE/vendor/lib/libsqlite3.so.0" ]; then
     echo "找不到 SQLite runtime library：$BACKUP_SOURCE/vendor/lib/libsqlite3.so.0" >&2
     exit 1
 fi
+if [ ! -f "$BACKUP_SOURCE/vendor/lib/libfbink.so.0" ]; then
+    echo "找不到 FBInk library：$BACKUP_SOURCE/vendor/lib/libfbink.so.0" >&2
+    exit 1
+fi
+if [ ! -f "$BACKUP_SOURCE/vendor/include/fbink.h" ]; then
+    echo "找不到 FBInk header：$BACKUP_SOURCE/vendor/include/fbink.h" >&2
+    exit 1
+fi
+if [ ! -f "$BACKUP_SOURCE/src/fbinkNotify.c" ]; then
+    echo "找不到共用 FBInk notification helper source：$BACKUP_SOURCE/src/fbinkNotify.c" >&2
+    exit 1
+fi
+(cd "$BACKUP_SOURCE/vendor" && sha256sum -c SHA256SUMS)
 
-mkdir -p "$NM_DIR" "$BACKUP_DIR" "$NOTES_DIR" "$OUTPUT_DIR"
+if [ -n "${KOBO_CC:-}" ]; then
+    CC="$KOBO_CC"
+elif [ -z "${CC:-}" ]; then
+    CC=arm-kobo-linux-gnueabihf-gcc
+fi
+if ! command -v "$CC" >/dev/null 2>&1; then
+    echo "找不到 Kobo ARM C compiler：$CC" >&2
+    echo "請設定 KOBO_CC，或加入 koxtoolchain 的 cross-compiler 到 PATH。" >&2
+    exit 1
+fi
+
+mkdir -p "$NM_DIR" "$BACKUP_DIR" "$NOTES_DIR" "$NICKEL_HS_DIR/bin" "$OUTPUT_DIR"
 printf '%s\n' "$BACKUP_VERSION" > "$BACKUP_DIR/VERSION"
 printf '%s\n' "$PACKAGE_VERSION" > "$NOTES_DIR/VERSION"
 
@@ -56,6 +80,15 @@ cp -p "$BACKUP_SOURCE/vendor/sqlite3" "$NICKEL_HS_DIR/"
 cp -R "$BACKUP_SOURCE/vendor/lib" "$NICKEL_HS_DIR/"
 cp -p "$BACKUP_SOURCE/src/env.sh" "$BACKUP_DIR/"
 cp -p "$BACKUP_SOURCE/src/syncBookmarks.sh" "$BACKUP_DIR/"
+"$CC" -I"$BACKUP_SOURCE/vendor/include" -DFBINK_SHAREDLIB \
+    -o "$NICKEL_HS_DIR/bin/fbink-notify" "$BACKUP_SOURCE/src/fbinkNotify.c" -ldl
+
+if command -v readelf >/dev/null 2>&1; then
+    if readelf -V "$NICKEL_HS_DIR/bin/fbink-notify" | grep -Eq 'GLIBC_(2\.(3[2-9]|[4-9][0-9]))'; then
+        echo "fbink-notify binary requires GLIBC 2.32 or newer." >&2
+        exit 1
+    fi
+fi
 
 chmod +x "$NM_DIR/hsNotes"
 chmod +x "$NOTES_DIR/dbToMarkdown.sh"
@@ -63,8 +96,10 @@ chmod +x "$NOTES_DIR/markdownToTxt.sh"
 chmod +x "$NOTES_DIR/removeLatestNote.sh"
 chmod +x "$NOTES_DIR/show4LatestNotes.sh"
 chmod +x "$NICKEL_HS_DIR/sqlite3"
+chmod 755 "$NICKEL_HS_DIR/bin/fbink-notify"
 chmod +x "$BACKUP_DIR/syncBookmarks.sh"
 chmod 755 "$NICKEL_HS_DIR/lib/libsqlite3.so.0"
+chmod 755 "$NICKEL_HS_DIR/lib/libfbink.so.0"
 
 find "$STAGING_DIR" -name ".DS_Store" -delete
 
